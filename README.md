@@ -1,4 +1,5 @@
 # PsicoEval
+<img width="932" height="442" alt="{8ECA1A01-30FC-4C5D-BBD1-5A4CF290E78F}" src="https://github.com/user-attachments/assets/1b115818-43e8-4eed-a1e0-f1deb3dd503d" />
 
 Plataforma web hecha con **Laravel** para gestionar **evaluaciones psicológicas y psicotécnicas** de trabajadores, organizadas por empresa. Permite generar evaluaciones, configurar baterías de pruebas, registrar resultados y emitir informes firmados por el psicólogo responsable.
 
