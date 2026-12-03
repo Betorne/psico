@@ -30,8 +30,9 @@ test('new users can register', function () {
 
     $this->assertAuthenticated();
 
-    Notification::assertSentTo(
-        User::query()->where('email', 'test@example.com')->firstOrFail(),
-        VerifyEmail::class,
-    );
+    $user = User::query()->where('email', 'test@example.com')->firstOrFail();
+
+    Notification::assertNotSentTo($user, VerifyEmail::class);
+
+    $this->get(route('dashboard'))->assertOk();
 });

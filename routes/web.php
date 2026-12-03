@@ -9,7 +9,7 @@ Route::view('/', 'welcome')->name('home');
 
 Route::livewire('cuestionario/{token}', 'pages::questionnaires.public')->name('questionnaires.public');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth'])->group(function () {
     Route::livewire('dashboard', 'pages::dashboard')->name('dashboard');
 });
 

@@ -308,7 +308,7 @@ new #[Title('Detalle de empresa')] class extends Component {
                     </flux:badge>
                 </div>
                 <flux:text>
-                    {{ $this->company->tax_id ?: 'Sin RUC' }}
+                    {{ $this->company->tax_id ?: 'Sin RUT' }}
                     @if ($this->company->address)
                         · {{ $this->company->address }}
                     @endif

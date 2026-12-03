@@ -128,7 +128,7 @@ new #[Title('Empresas')] class extends Component {
             <flux:input
                 wire:model.live.debounce.300ms="search"
                 icon="magnifying-glass"
-                placeholder="Buscar por nombre, RUC o correo..."
+                placeholder="Buscar por nombre, RUT o correo..."
                 clearable
             />
         </div>
@@ -161,7 +161,7 @@ new #[Title('Empresas')] class extends Component {
                                             {{ $company->name }}
                                         </flux:link>
                                         <flux:text class="text-xs">
-                                            {{ $company->tax_id ?: 'Sin RUC registrado' }}
+                                            {{ $company->tax_id ?: 'Sin RUT registrado' }}
                                         </flux:text>
                                     </div>
                                 </flux:table.cell>
@@ -205,7 +205,7 @@ new #[Title('Empresas')] class extends Component {
             </div>
 
             <flux:input wire:model="form.name" label="Razón social" placeholder="Ej. Constructora Andes S.A.C." required />
-            <flux:input wire:model="form.tax_id" label="RUC / NIT" placeholder="Ej. 20512345678" />
+            <flux:input wire:model="form.tax_id" label="RUT / DNI" placeholder="Ej. 12.345.678-9" />
             <div class="grid gap-4 sm:grid-cols-2">
                 <flux:input wire:model="form.email" type="email" label="Correo de contacto" placeholder="rrhh@empresa.com" />
                 <flux:input wire:model="form.phone" label="Teléfono" placeholder="+51 999 999 999" />
