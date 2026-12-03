@@ -116,4 +116,4 @@ Este sistema maneja información personal y sensible de los evaluados. Recomenda
 
 ## Licencia
 
-Proyecto privado. Todos los derechos reservados. Define aquí la licencia que corresponda si decides publicarlo.
+Proyecto privado. Todos los derechos reservados. ru.bugueno@gmail.com
