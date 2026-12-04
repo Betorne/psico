@@ -2,8 +2,10 @@
 
 namespace Database\Seeders;
 
+use App\Enums\AnswerMode;
 use App\Enums\EvaluationStatus;
 use App\Models\EvaluationType;
+use App\Models\Question;
 use Illuminate\Database\Seeder;
 
 class QuestionnaireSeeder extends Seeder
@@ -28,6 +30,8 @@ class QuestionnaireSeeder extends Seeder
             'is_active' => true,
         ]);
 
+        $this->syncAnswerModes($questionnaire);
+
         if ($questionnaire->questions()->count() === count($this->items())) {
             $this->refreshEvaluationTotals($type);
 
@@ -40,6 +44,8 @@ class QuestionnaireSeeder extends Seeder
             $question = $questionnaire->questions()->create([
                 'text' => $item['text'],
                 'position' => $position,
+                'answer_mode' => AnswerMode::Single->value,
+                'config' => ['shuffle' => false],
             ]);
 
             foreach ($item['options'] as $score => $label) {
@@ -69,6 +75,8 @@ class QuestionnaireSeeder extends Seeder
             'instructions' => 'Cómo responder: puntúa cada afirmación de 1 a 5. 1 = Totalmente en desacuerdo · 2 = En desacuerdo · 3 = Neutral · 4 = De acuerdo · 5 = Totalmente de acuerdo.',
             'is_active' => true,
         ]);
+
+        $this->syncAnswerModes($questionnaire);
 
         if ($questionnaire->questions()->count() === count($items)) {
             $this->refreshEvaluationTotals($type);
@@ -102,6 +110,8 @@ class QuestionnaireSeeder extends Seeder
             $question = $questionnaire->questions()->create([
                 'text' => $item['text'],
                 'position' => $position,
+                'answer_mode' => AnswerMode::Single->value,
+                'config' => ['shuffle' => false],
             ]);
 
             $scores = $item['reversed'] ? [5, 4, 3, 2, 1] : [1, 2, 3, 4, 5];
@@ -116,6 +126,20 @@ class QuestionnaireSeeder extends Seeder
         }
 
         $this->refreshEvaluationTotals($type);
+    }
+
+    private function syncAnswerModes($questionnaire): void
+    {
+        $questionnaire->questions()->get()->each(function (Question $question) {
+            if ($question->config !== null) {
+                return;
+            }
+
+            $question->update([
+                'answer_mode' => AnswerMode::Single->value,
+                'config' => ['shuffle' => false],
+            ]);
+        });
     }
 
     private function refreshEvaluationTotals(EvaluationType $type): void

@@ -1,12 +1,13 @@
 <?php
 
 use App\Enums\EvaluationStatus;
+use App\Enums\AnswerMode;
 use App\Mail\QuestionnaireLinksMail;
 use App\Models\Evaluation;
-use App\Models\EvaluationAnswer;
 use App\Models\EvaluationItem;
+use App\Models\Question;
 use App\Models\QuestionnaireLink;
-use App\Models\QuestionOption;
+use App\Support\QuestionnaireResponder;
 use Flux\Flux;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -23,6 +24,8 @@ new #[Title('Detalle de evaluación')] class extends Component {
     public ?int $answeringItemId = null;
 
     public array $answers = [];
+
+    public array $colorRounds = [];
 
     public string $psychologistNotes = '';
 
@@ -81,7 +84,9 @@ new #[Title('Detalle de evaluación')] class extends Component {
             ->with(['type.questionnaire.questions.options', 'answers'])
             ->findOrFail($itemId);
 
-        if (! $item->type?->questionnaire) {
+        $questionnaire = $item->type?->questionnaire;
+
+        if (! $questionnaire) {
             Flux::toast(
                 variant: 'danger',
                 text: 'Este tipo de evaluación todavía no tiene un cuestionario configurado.',
@@ -91,13 +96,68 @@ new #[Title('Detalle de evaluación')] class extends Component {
         }
 
         $this->answeringItemId = $item->id;
-        $this->answers = $item->answers
-            ->mapWithKeys(fn (EvaluationAnswer $answer) => [
-                $answer->question_id => (string) $answer->question_option_id,
-            ])
-            ->all();
+
+        $this->answers = $item->answers->isNotEmpty()
+            ? []
+            : QuestionnaireResponder::initialize($questionnaire, (string) $item->id);
+
+        $this->colorRounds = $item->answers->isNotEmpty()
+            ? []
+            : $questionnaire->questions
+                ->filter(fn (Question $question) => $question->mode() === AnswerMode::ColorRanking)
+                ->mapWithKeys(fn (Question $question) => [$question->id => 1])
+                ->all();
 
         Flux::modal('questionnaire-modal')->show();
+    }
+
+    public function confirmColorRound(int $questionId, int $round, int $rounds): void
+    {
+        $current = (int) ($this->colorRounds[$questionId] ?? 1);
+
+        if ($current !== $round) {
+            return;
+        }
+
+        $this->colorRounds[$questionId] = $round >= $rounds ? $rounds + 1 : $round + 1;
+    }
+
+    public function moveOption(int $questionId, int $index, int $direction): void
+    {
+        $items = $this->answers[$questionId] ?? [];
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        $this->moveInArray($items, $index, $direction);
+
+        $this->answers[$questionId] = array_values($items);
+    }
+
+    public function moveRoundOption(int $questionId, int $round, int $index, int $direction): void
+    {
+        $items = $this->answers[$questionId][$round] ?? [];
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        $this->moveInArray($items, $index, $direction);
+
+        $this->answers[$questionId][$round] = array_values($items);
+    }
+
+    public function errorsForQuestion(int $questionId): array
+    {
+        $prefix = 'answers.'.$questionId;
+
+        return collect($this->getErrorBag()->getMessages())
+            ->filter(fn ($messages, $key) => $key === $prefix || str_starts_with($key, $prefix.'.'))
+            ->flatten()
+            ->unique()
+            ->values()
+            ->all();
     }
 
     public function saveQuestionnaire(): void
@@ -108,67 +168,59 @@ new #[Title('Detalle de evaluación')] class extends Component {
             return;
         }
 
-        $questionnaire = $item->type->questionnaire;
-        $rules = [];
-
-        foreach ($questionnaire->questions as $question) {
-            $rules["answers.{$question->id}"] = [
-                'required',
-                Rule::exists('question_options', 'id')
-                    ->where(fn ($query) => $query->where('question_id', $question->id)),
-            ];
-        }
-
-        $this->validate($rules, [
-            'answers.*.required' => 'Debes seleccionar una respuesta para cada pregunta.',
-        ]);
-
-        $total = 0;
-
-        foreach ($questionnaire->questions as $question) {
-            $option = QuestionOption::query()->findOrFail($this->answers[$question->id]);
-
-            $total += $option->score;
-
-            EvaluationAnswer::query()->updateOrCreate(
-                [
-                    'evaluation_item_id' => $item->id,
-                    'question_id' => $question->id,
-                ],
-                [
-                    'question_option_id' => $option->id,
-                    'score' => $option->score,
-                ],
+        if ($item->answers()->exists()) {
+            Flux::toast(
+                variant: 'danger',
+                text: 'Las respuestas ya fueron enviadas y no pueden modificarse.',
             );
+
+            return;
         }
 
-        $max = $questionnaire->maxScore();
+        $questionnaire = $item->type->questionnaire;
 
-        $item->update([
-            'status' => EvaluationStatus::Completed,
-            'score' => $total,
-            'result' => "Puntaje total del cuestionario: {$total} / {$max}.",
-            'completed_at' => now(),
-        ]);
+        $this->validate(
+            QuestionnaireResponder::rules($questionnaire),
+            QuestionnaireResponder::messages($questionnaire),
+        );
 
-        $evaluation = Evaluation::query()->with('items')->findOrFail($this->evaluationId);
-        $allCompleted = $evaluation->items->every(fn ($item) => $item->status === EvaluationStatus::Completed);
+        $pendingColorQuestion = $questionnaire->questions->first(function (Question $question) {
+            if ($question->mode() !== AnswerMode::ColorRanking) {
+                return false;
+            }
 
-        if ($allCompleted && $evaluation->status !== EvaluationStatus::Completed) {
-            $evaluation->update(['status' => EvaluationStatus::Completed, 'completed_at' => now()]);
-        } elseif (! $allCompleted && $evaluation->status === EvaluationStatus::Completed) {
-            $evaluation->update(['status' => EvaluationStatus::InProgress, 'completed_at' => null]);
+            $rounds = max(1, (int) ($question->resolvedConfig()['rounds'] ?? 2));
+
+            return (int) ($this->colorRounds[$question->id] ?? 1) <= $rounds;
+        });
+
+        if ($pendingColorQuestion) {
+            $this->addError('answers', 'Debes completar todas las rondas del ranking de colores.');
+
+            return;
         }
 
-        $evaluation->refreshQuestionnaireTotals();
+        QuestionnaireResponder::persist($item, $questionnaire, $this->answers);
 
         unset($this->evaluation, $this->answeringItem);
         $this->answeringItemId = null;
         $this->answers = [];
+        $this->colorRounds = [];
         $this->loadResults();
 
         Flux::modal('questionnaire-modal')->close();
         Flux::toast(variant: 'success', text: 'Cuestionario respondido. El total de la evaluación se actualizó.');
+    }
+
+    private function moveInArray(array &$items, int $index, int $direction): void
+    {
+        $target = $index + $direction;
+
+        if (! isset($items[$index], $items[$target])) {
+            return;
+        }
+
+        [$items[$index], $items[$target]] = [$items[$target], $items[$index]];
     }
 
     public function savePsychologistEvaluation(): void
@@ -564,7 +616,7 @@ new #[Title('Detalle de evaluación')] class extends Component {
                                         @if ($item->type?->questionnaire)
                                             <div class="mt-2 flex flex-wrap items-center gap-2">
                                                 <flux:button size="xs" icon="clipboard-document-check" wire:click="openQuestionnaire({{ $item->id }})">
-                                                    {{ $item->answers->isEmpty() ? 'Responder cuestionario' : 'Editar respuestas' }}
+                                                    {{ $item->answers->isEmpty() ? 'Responder cuestionario' : 'Ver respuestas' }}
                                                 </flux:button>
                                                 <flux:badge size="sm" color="{{ $item->answers->isEmpty() ? 'amber' : 'green' }}">
                                                     {{ $item->answers->count() }} / {{ $item->type->questionnaire->questions->count() }} respuestas
@@ -625,42 +677,75 @@ new #[Title('Detalle de evaluación')] class extends Component {
 
         <flux:modal name="questionnaire-modal" class="md:w-[44rem]">
             <div class="space-y-6">
+                @php
+                    $questionnaire = $this->answeringItem?->type?->questionnaire;
+                    $answersByQuestion = $this->answeringItem?->answers->keyBy('question_id') ?? collect();
+                @endphp
+
                 <div>
                     <flux:heading size="lg">{{ $this->answeringItem?->type?->name }}</flux:heading>
-                    <flux:subheading>{{ $this->answeringItem?->type?->questionnaire?->title }}</flux:subheading>
-                    @if ($this->answeringItem?->type?->questionnaire?->instructions)
-                        <flux:text class="mt-2">{{ $this->answeringItem->type->questionnaire->instructions }}</flux:text>
+                    <flux:subheading>{{ $questionnaire?->title }}</flux:subheading>
+                    @if ($questionnaire?->instructions)
+                        <flux:text class="mt-2">{{ $questionnaire->instructions }}</flux:text>
+                    @endif
+
+                    @if ($answersByQuestion->isNotEmpty())
+                        <flux:badge size="sm" color="green" class="mt-2">
+                            Respuestas enviadas · solo lectura
+                        </flux:badge>
                     @endif
                 </div>
 
                 <div class="max-h-[55vh] space-y-4 overflow-y-auto pe-2">
-                    @foreach ($this->answeringItem?->type?->questionnaire?->questions ?? [] as $question)
+                    @foreach ($questionnaire?->questions ?? [] as $question)
                         <div class="rounded-lg border border-zinc-200 p-4 dark:border-zinc-700">
-                            <flux:text class="mb-3 font-medium">{{ $loop->iteration }}. {{ $question->text }}</flux:text>
+                            <div class="mb-3 flex flex-wrap items-center gap-2">
+                                <flux:text class="font-medium">{{ $loop->iteration }}. {{ $question->text }}</flux:text>
+                                <flux:badge size="sm" color="zinc">{{ $question->mode()->label() }}</flux:badge>
+                            </div>
 
-                            <flux:radio.group wire:model="answers.{{ $question->id }}" class="space-y-1">
-                                @foreach ($question->options as $option)
-                                    <flux:radio
-                                        value="{{ $option->id }}"
-                                        label="{{ $option->label }} · {{ $option->score }} pts"
-                                    />
+                            <x-question-image :question="$question" class="mb-3" />
+
+                            @if ($answersByQuestion->has($question->id))
+                                <x-dynamic-component
+                                    :component="$question->mode()->reviewView()"
+                                    :question="$question"
+                                    :answer="$answersByQuestion->get($question->id)"
+                                />
+                            @else
+                                <x-dynamic-component
+                                    :component="$question->mode()->answerView()"
+                                    :question="$question"
+                                    :model="'answers.'.$question->id"
+                                    :value="$answers[$question->id] ?? null"
+                                    :seed="(string) $this->answeringItem?->id"
+                                    :current-round="$colorRounds[$question->id] ?? 1"
+                                />
+
+                                @foreach ($this->errorsForQuestion($question->id) as $message)
+                                    <flux:text class="mt-2 text-sm text-red-600">{{ $message }}</flux:text>
                                 @endforeach
-                            </flux:radio.group>
-
-                            @error('answers.'.$question->id)
-                                <flux:text class="mt-2 text-sm text-red-600">{{ $message }}</flux:text>
-                            @enderror
+                            @endif
                         </div>
                     @endforeach
                 </div>
 
+                @error('answers')
+                    <flux:text class="text-sm text-red-600">{{ $message }}</flux:text>
+                @enderror
+
                 <div class="flex justify-end gap-2">
                     <flux:modal.close>
-                        <flux:button variant="ghost">Cancelar</flux:button>
+                        <flux:button variant="ghost">
+                            {{ $answersByQuestion->isNotEmpty() ? 'Cerrar' : 'Cancelar' }}
+                        </flux:button>
                     </flux:modal.close>
-                    <flux:button variant="primary" icon="check" wire:click="saveQuestionnaire">
-                        Guardar respuestas
-                    </flux:button>
+
+                    @if ($answersByQuestion->isEmpty())
+                        <flux:button variant="primary" icon="check" wire:click="saveQuestionnaire">
+                            Guardar respuestas
+                        </flux:button>
+                    @endif
                 </div>
             </div>
         </flux:modal>

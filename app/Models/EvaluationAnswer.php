@@ -11,6 +11,7 @@ class EvaluationAnswer extends Model
         'evaluation_item_id',
         'question_id',
         'question_option_id',
+        'answer',
         'score',
     ];
 
@@ -18,6 +19,7 @@ class EvaluationAnswer extends Model
     {
         return [
             'score' => 'integer',
+            'answer' => 'array',
         ];
     }
 

@@ -1,11 +1,10 @@
 <?php
 
-use App\Enums\EvaluationStatus;
-use App\Models\EvaluationAnswer;
+use App\Enums\AnswerMode;
+use App\Models\Question;
 use App\Models\QuestionnaireLink;
-use App\Models\QuestionOption;
+use App\Support\QuestionnaireResponder;
 use Flux\Flux;
-use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
@@ -15,6 +14,8 @@ new #[Title('Cuestionario psicológico')] #[Layout('layouts.public')] class exte
     public string $token;
 
     public array $answers = [];
+
+    public array $colorRounds = [];
 
     public function mount(string $token): void
     {
@@ -27,11 +28,12 @@ new #[Title('Cuestionario psicológico')] #[Layout('layouts.public')] class exte
         }
 
         if ($link->canBeAnswered()) {
-            $this->answers = $link->item->answers
-                ->mapWithKeys(fn (EvaluationAnswer $answer) => [
-                    $answer->question_id => (string) $answer->question_option_id,
-                ])
-                ->all();
+            $questionnaire = $link->item->type?->questionnaire;
+
+            if ($questionnaire) {
+                $this->answers = QuestionnaireResponder::initialize($questionnaire, $this->token);
+                $this->colorRounds = $this->initialColorRounds($questionnaire);
+            }
         }
     }
 
@@ -42,10 +44,67 @@ new #[Title('Cuestionario psicológico')] #[Layout('layouts.public')] class exte
             ->with([
                 'item.type.questionnaire.questions.options',
                 'item.answers',
-                'item.evaluation',
+                'item.evaluation.worker',
             ])
             ->where('token', $this->token)
             ->first();
+    }
+
+    private function initialColorRounds($questionnaire): array
+    {
+        return $questionnaire->questions
+            ->filter(fn (Question $question) => $question->mode() === AnswerMode::ColorRanking)
+            ->mapWithKeys(fn (Question $question) => [$question->id => 1])
+            ->all();
+    }
+
+    public function confirmColorRound(int $questionId, int $round, int $rounds): void
+    {
+        $current = (int) ($this->colorRounds[$questionId] ?? 1);
+
+        if ($current !== $round) {
+            return;
+        }
+
+        $this->colorRounds[$questionId] = $round >= $rounds ? $rounds + 1 : $round + 1;
+    }
+
+    public function moveOption(int $questionId, int $index, int $direction): void
+    {
+        $items = $this->answers[$questionId] ?? [];
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        $this->moveInArray($items, $index, $direction);
+
+        $this->answers[$questionId] = array_values($items);
+    }
+
+    public function moveRoundOption(int $questionId, int $round, int $index, int $direction): void
+    {
+        $items = $this->answers[$questionId][$round] ?? [];
+
+        if (! is_array($items)) {
+            return;
+        }
+
+        $this->moveInArray($items, $index, $direction);
+
+        $this->answers[$questionId][$round] = array_values($items);
+    }
+
+    public function errorsForQuestion(int $questionId): array
+    {
+        $prefix = 'answers.'.$questionId;
+
+        return collect($this->getErrorBag()->getMessages())
+            ->filter(fn ($messages, $key) => $key === $prefix || str_starts_with($key, $prefix.'.'))
+            ->flatten()
+            ->unique()
+            ->values()
+            ->all();
     }
 
     public function submit(): void
@@ -68,65 +127,64 @@ new #[Title('Cuestionario psicológico')] #[Layout('layouts.public')] class exte
             abort(404);
         }
 
-        $rules = [];
-
-        foreach ($questionnaire->questions as $question) {
-            $rules["answers.{$question->id}"] = [
-                'required',
-                Rule::exists('question_options', 'id')
-                    ->where(fn ($query) => $query->where('question_id', $question->id)),
-            ];
-        }
-
-        $this->validate($rules, [
-            'answers.*.required' => 'Debes seleccionar una respuesta para cada pregunta.',
-        ]);
-
-        $total = 0;
-
-        foreach ($questionnaire->questions as $question) {
-            $option = QuestionOption::query()->findOrFail($this->answers[$question->id]);
-
-            $total += $option->score;
-
-            EvaluationAnswer::query()->updateOrCreate(
-                [
-                    'evaluation_item_id' => $item->id,
-                    'question_id' => $question->id,
-                ],
-                [
-                    'question_option_id' => $option->id,
-                    'score' => $option->score,
-                ],
+        if ($item->answers()->exists()) {
+            Flux::toast(
+                variant: 'danger',
+                text: 'Las respuestas de este cuestionario ya fueron registradas y no pueden modificarse.',
             );
+
+            return;
         }
 
-        $max = $questionnaire->maxScore();
+        $this->validate(
+            QuestionnaireResponder::rules($questionnaire),
+            QuestionnaireResponder::messages($questionnaire),
+        );
 
-        $item->update([
-            'status' => EvaluationStatus::Completed,
-            'score' => $total,
-            'result' => "Puntaje total del cuestionario: {$total} / {$max}.",
-            'completed_at' => now(),
-        ]);
+        $pendingColorQuestion = $questionnaire->questions->first(function (Question $question) {
+            if ($question->mode() !== AnswerMode::ColorRanking) {
+                return false;
+            }
 
-        $link->update(['submitted_at' => now()]);
+            $rounds = max(1, (int) ($question->resolvedConfig()['rounds'] ?? 2));
 
-        $evaluation = $item->evaluation;
-        $allCompleted = $evaluation->items()
-            ->get()
-            ->every(fn ($item) => $item->status === EvaluationStatus::Completed);
+            return (int) ($this->colorRounds[$question->id] ?? 1) <= $rounds;
+        });
 
-        if ($allCompleted && $evaluation->status !== EvaluationStatus::Completed) {
-            $evaluation->update(['status' => EvaluationStatus::Completed, 'completed_at' => now()]);
+        if ($pendingColorQuestion) {
+            $this->addError('answers', 'Debes completar todas las rondas del ranking de colores.');
+
+            return;
         }
 
-        $evaluation->refreshQuestionnaireTotals();
+        $allowedQuestionIds = $questionnaire->questions->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        foreach (array_keys($this->answers) as $questionId) {
+            if (! in_array((int) $questionId, $allowedQuestionIds, true)) {
+                $this->addError('answers', 'Las respuestas no corresponden a este cuestionario.');
+
+                return;
+            }
+        }
+
+        QuestionnaireResponder::persist($item, $questionnaire, $this->answers, $link);
 
         $this->answers = [];
+        $this->colorRounds = [];
         unset($this->link);
 
         Flux::toast(variant: 'success', text: 'Tus respuestas fueron registradas correctamente.');
+    }
+
+    private function moveInArray(array &$items, int $index, int $direction): void
+    {
+        $target = $index + $direction;
+
+        if (! isset($items[$index], $items[$target])) {
+            return;
+        }
+
+        [$items[$index], $items[$target]] = [$items[$target], $items[$index]];
     }
 }; ?>
 
@@ -184,22 +242,31 @@ new #[Title('Cuestionario psicológico')] #[Layout('layouts.public')] class exte
         <form wire:submit="submit" class="space-y-4">
             @foreach ($this->link->item->type->questionnaire->questions as $question)
                 <div class="rounded-xl border border-zinc-200 bg-white p-5">
-                    <flux:text class="mb-3 font-medium">{{ $loop->iteration }}. {{ $question->text }}</flux:text>
+                    <div class="mb-3 flex flex-wrap items-center gap-2">
+                        <flux:text class="font-medium">{{ $loop->iteration }}. {{ $question->text }}</flux:text>
+                        <flux:badge size="sm" color="zinc">{{ $question->mode()->label() }}</flux:badge>
+                    </div>
 
-                    <flux:radio.group wire:model="answers.{{ $question->id }}" class="space-y-2">
-                        @foreach ($question->options as $option)
-                            <flux:radio
-                                value="{{ $option->id }}"
-                                label="{{ $option->label }}"
-                            />
-                        @endforeach
-                    </flux:radio.group>
+                    <x-question-image :question="$question" class="mb-3" />
 
-                    @error('answers.'.$question->id)
+                    <x-dynamic-component
+                        :component="$question->mode()->answerView()"
+                        :question="$question"
+                        :model="'answers.'.$question->id"
+                        :value="$answers[$question->id] ?? null"
+                        :seed="$this->token"
+                        :current-round="$colorRounds[$question->id] ?? 1"
+                    />
+
+                    @foreach ($this->errorsForQuestion($question->id) as $message)
                         <flux:text class="mt-2 text-sm text-red-600">{{ $message }}</flux:text>
-                    @enderror
+                    @endforeach
                 </div>
             @endforeach
+
+            @error('answers')
+                <flux:text class="text-sm text-red-600">{{ $message }}</flux:text>
+            @enderror
 
             <div class="flex flex-col items-center gap-3 rounded-xl border border-zinc-200 bg-white p-5">
                 <flux:text class="text-center text-sm">

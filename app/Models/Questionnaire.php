@@ -35,7 +35,7 @@ class Questionnaire extends Model
     public function maxScore(): int
     {
         return (int) $this->questions->sum(
-            fn (Question $question) => (int) $question->options->max('score'),
+            fn (Question $question) => $question->maxScore(),
         );
     }
 }
