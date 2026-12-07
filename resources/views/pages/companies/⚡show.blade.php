@@ -26,6 +26,7 @@ new #[Title('Detalle de empresa')] class extends Component {
         'name' => '',
         'description' => '',
         'is_active' => true,
+        'shared' => false,
     ];
 
     public array $workerForm = [
@@ -85,7 +86,7 @@ new #[Title('Detalle de empresa')] class extends Component {
     {
         $this->resetValidation();
         $this->editingCargoId = null;
-        $this->cargoForm = ['name' => '', 'description' => '', 'is_active' => true];
+        $this->cargoForm = ['name' => '', 'description' => '', 'is_active' => true, 'shared' => false];
 
         Flux::modal('cargo-modal')->show();
     }
@@ -93,7 +94,7 @@ new #[Title('Detalle de empresa')] class extends Component {
     public function openEditCargo(int $cargoId): void
     {
         $cargo = JobPosition::query()
-            ->where('company_id', $this->companyId)
+            ->where(fn ($query) => $query->whereNull('company_id')->orWhere('company_id', $this->companyId))
             ->findOrFail($cargoId);
 
         $this->resetValidation();
@@ -102,6 +103,7 @@ new #[Title('Detalle de empresa')] class extends Component {
             'name' => $cargo->name,
             'description' => $cargo->description ?? '',
             'is_active' => $cargo->is_active,
+            'shared' => $cargo->company_id === null,
         ];
 
         Flux::modal('cargo-modal')->show();
@@ -109,27 +111,40 @@ new #[Title('Detalle de empresa')] class extends Component {
 
     public function saveCargo(): void
     {
+        $shared = (bool) ($this->cargoForm['shared'] ?? false);
+
+        $uniqueName = Rule::unique('job_positions', 'name')
+            ->ignore($this->editingCargoId);
+
+        if ($shared) {
+            $uniqueName->whereNull('company_id');
+        } else {
+            $uniqueName->where('company_id', $this->companyId);
+        }
+
         $validated = $this->validate([
             'cargoForm.name' => [
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('job_positions', 'name')
-                    ->where('company_id', $this->companyId)
-                    ->ignore($this->editingCargoId),
+                $uniqueName,
             ],
             'cargoForm.description' => ['nullable', 'string', 'max:1000'],
             'cargoForm.is_active' => ['boolean'],
+            'cargoForm.shared' => ['nullable', 'boolean'],
         ]);
+
+        $data = collect($validated['cargoForm'])->except('shared')->all();
+        $companyId = $shared ? null : $this->companyId;
 
         if ($this->editingCargoId) {
             JobPosition::query()
-                ->where('company_id', $this->companyId)
+                ->where(fn ($query) => $query->whereNull('company_id')->orWhere('company_id', $this->companyId))
                 ->findOrFail($this->editingCargoId)
-                ->update($validated['cargoForm']);
+                ->update($data + ['company_id' => $companyId]);
             $message = 'Cargo actualizado correctamente.';
         } else {
-            JobPosition::create($validated['cargoForm'] + ['company_id' => $this->companyId]);
+            JobPosition::create($data + ['company_id' => $companyId]);
             $message = 'Cargo registrado correctamente.';
         }
 
@@ -143,7 +158,7 @@ new #[Title('Detalle de empresa')] class extends Component {
     public function deleteCargo(int $cargoId): void
     {
         JobPosition::query()
-            ->where('company_id', $this->companyId)
+            ->where(fn ($query) => $query->whereNull('company_id')->orWhere('company_id', $this->companyId))
             ->findOrFail($cargoId)
             ->delete();
 
@@ -156,7 +171,7 @@ new #[Title('Detalle de empresa')] class extends Component {
     {
         $this->resetValidation();
         $this->editingWorkerId = null;
-        $this->showNewCargo = $this->company->jobPositions->isEmpty();
+        $this->showNewCargo = $this->company->availableJobPositions()->isEmpty();
         $this->newCargoName = '';
         $this->workerForm = [
             'first_name' => '',
@@ -252,7 +267,7 @@ new #[Title('Detalle de empresa')] class extends Component {
             'workerForm.gender' => ['nullable', 'string', 'max:20'],
             'workerForm.job_position_id' => [
                 'nullable',
-                Rule::exists('job_positions', 'id')->where('company_id', $this->companyId),
+                Rule::exists('job_positions', 'id'),
             ],
             'workerForm.is_active' => ['boolean'],
         ]);
@@ -352,7 +367,7 @@ new #[Title('Detalle de empresa')] class extends Component {
 
                 @if ($this->company->jobPositions->isEmpty())
                     <div class="p-8 text-center">
-                        <flux:text>Aún no hay cargos registrados.</flux:text>
+                        <flux:text>Cargos solo exclusivos de la empresa, si se seleccionan como global se desaparecen de esta sección</flux:text>
                     </div>
                 @else
                     <div class="divide-y divide-zinc-200 dark:divide-zinc-700">
@@ -464,6 +479,7 @@ new #[Title('Detalle de empresa')] class extends Component {
             <flux:input wire:model="cargoForm.name" label="Nombre del cargo" placeholder="Ej. Operario de maquinaria" required />
             <flux:textarea wire:model="cargoForm.description" label="Descripción" rows="3" placeholder="Funciones principales del cargo..." />
             <flux:switch wire:model="cargoForm.is_active" label="Cargo activo" />
+            <flux:switch wire:model="cargoForm.shared" label="Cargo global compartido entre empresas" />
 
             <div class="flex justify-end gap-2">
                 <flux:modal.close><flux:button variant="ghost">Cancelar</flux:button></flux:modal.close>
@@ -493,8 +509,8 @@ new #[Title('Detalle de empresa')] class extends Component {
                 <flux:input wire:model="workerForm.document_number" label="Número de documento" required />
                 <flux:select wire:model="workerForm.job_position_id" label="Cargo">
                     <option value="">Sin cargo asignado</option>
-                    @foreach ($this->company->jobPositions as $cargo)
-                        <option value="{{ $cargo->id }}">{{ $cargo->name }}</option>
+                    @foreach ($this->company->availableJobPositions() as $cargo)
+                        <option value="{{ $cargo->id }}">{{ $cargo->name }}{{ $cargo->isShared() ? ' (global)' : '' }}</option>
                     @endforeach
                 </flux:select>
             </div>

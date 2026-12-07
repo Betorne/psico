@@ -86,7 +86,8 @@
                     <div class="rounded-xl border border-zinc-200 p-5 dark:border-zinc-700">
                         <h3 class="font-medium">Multi-empresa y trabajadores</h3>
                         <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
-                            Administra varias empresas, trabajadores, cargos, RUT/DNI, correos y agrupaciones de evaluación.
+                            Administra varias empresas, trabajadores, RUT/DNI, correos y agrupaciones de evaluación.
+                            Los cargos y las agrupaciones pueden ser globales y usarse en distintas empresas para optimizar datos.
                         </p>
                     </div>
 

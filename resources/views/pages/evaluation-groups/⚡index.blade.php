@@ -140,7 +140,7 @@ new #[Title('Agrupaciones de evaluación')] class extends Component {
     {
         return JobPosition::query()
             ->with('company')
-            ->join('companies', 'companies.id', '=', 'job_positions.company_id')
+            ->leftJoin('companies', 'companies.id', '=', 'job_positions.company_id')
             ->orderBy('companies.name')
             ->orderBy('job_positions.name')
             ->select('job_positions.*')
@@ -152,7 +152,7 @@ new #[Title('Agrupaciones de evaluación')] class extends Component {
         <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
                 <flux:heading size="xl">Agrupaciones de evaluación</flux:heading>
-                <flux:subheading>Baterías de pruebas que se asignan a los cargos de cada empresa.</flux:subheading>
+                <flux:subheading>Baterías de pruebas que se asignan a los cargos; las agrupaciones pueden usarse en distintas empresas.</flux:subheading>
             </div>
 
             <flux:button variant="primary" icon="plus" wire:click="openCreate">

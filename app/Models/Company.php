@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
@@ -26,7 +27,18 @@ class Company extends Model
 
     public function jobPositions(): HasMany
     {
-        return $this->hasMany(JobPosition::class);
+        return $this->hasMany(JobPosition::class)
+            ->orderBy('job_positions.name');
+    }
+
+    public function availableJobPositions(): Collection
+    {
+        return JobPosition::query()
+            ->where(fn ($query) => $query->whereNull('company_id')->orWhere('company_id', $this->id))
+            ->withCount('workers')
+            ->with('evaluationGroups')
+            ->orderBy('name')
+            ->get();
     }
 
     public function workers(): HasMany

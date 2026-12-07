@@ -28,6 +28,11 @@ class JobPosition extends Model
         return $this->belongsTo(Company::class);
     }
 
+    public function isShared(): bool
+    {
+        return $this->company_id === null;
+    }
+
     public function workers(): HasMany
     {
         return $this->hasMany(Worker::class);

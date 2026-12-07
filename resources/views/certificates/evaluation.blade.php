@@ -123,8 +123,8 @@
                 white-space: pre-line;
             }
             .validated { margin-top: 12px; font-size: 11px; color: #71717a; }
-            .signatures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 64px; }
-            .signature { text-align: center; min-height: 120px; display: flex; flex-direction: column; justify-content: flex-end; }
+            .signatures { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; margin-top: 64px; justify-items: center; }
+            .signature { text-align: center; min-height: 120px; display: flex; flex-direction: column; justify-content: flex-end; max-width: 320px; }
             .signature-image { display: block; max-height: 64px; max-width: 220px; margin: 0 auto 8px; object-fit: contain; }
             .signature-line { border-top: 1px solid #71717a; padding-top: 8px; font-size: 11px; font-weight: 700; }
             .signature-role { font-size: 10px; color: #71717a; margin-top: 2px; }
@@ -303,10 +303,6 @@
                                 {{ collect([$signer['email'] ?? null, $signer['phone'] ?? null])->filter()->implode(' · ') }}
                             </div>
                         @endif
-                    </div>
-                    <div class="signature">
-                        <div class="signature-line">Representante de la empresa</div>
-                        <div class="signature-role">{{ $evaluation->company?->name }}</div>
                     </div>
                 </div>
 

@@ -122,7 +122,7 @@ new #[Title('Nueva evaluación')] class extends Component {
         }
 
         return JobPosition::query()
-            ->where('company_id', $this->company_id)
+            ->where(fn ($query) => $query->whereNull('company_id')->orWhere('company_id', $this->company_id))
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
@@ -174,7 +174,7 @@ new #[Title('Nueva evaluación')] class extends Component {
             'worker_id' => ['required', Rule::exists('workers', 'id')],
             'job_position_id' => [
                 'required',
-                Rule::exists('job_positions', 'id')->where('company_id', $this->company_id),
+                Rule::exists('job_positions', 'id'),
             ],
             'evaluation_group_id' => ['required', Rule::exists('evaluation_groups', 'id')],
             'scheduled_for' => ['nullable', 'date'],
